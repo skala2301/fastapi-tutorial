@@ -1,6 +1,9 @@
 
-from fastapi import APIRouter, HTTPException, status
-from models import PaymentTransaction, PaymentTransactionCreate, Customer
+from math import ceil
+
+from fastapi import APIRouter, HTTPException, Query, status
+from sqlmodel import func, select
+from models import PaginatedTransactions, PaymentTransaction, PaymentTransactionCreate, Customer
 from db import SessionDep
 
 
@@ -18,18 +21,38 @@ async def create_transaction(customer_id: int, payment_transaction: PaymentTrans
     session.refresh(validated_payment_transaction)
     return payment_transaction
 
-@route.get("/transactions/{customer_id}", response_model=list[PaymentTransaction])
-async def get_customer_transactions(customer_id: int, session: SessionDep):
+@route.get("/transactions/{customer_id}", response_model=PaginatedTransactions)
+async def get_customer_transactions(
+        customer_id: int, 
+        session: SessionDep, 
+        current_page: int = Query(0, description="The last page that has been query."), 
+        limit: int = Query(10, description="The number of records to get.")
+    ):
+    skip: int = (current_page) * limit
     customer = session.get(Customer, customer_id)
     if not customer:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Custromer doesn´t exists.")
-    payment_transactions = customer.payment_transactions
-    return payment_transactions
+    total = session.exec(
+        select(func.count()).select_from(PaymentTransaction)
+        .where(PaymentTransaction.customer_id == customer_id)
+    ).one()
+    query = select(PaymentTransaction).where(
+            PaymentTransaction.customer_id == customer_id
+        ).offset(skip).limit(limit)
+    payment_transactions = session.exec(query)
+    total_pages = ceil(total / limit)
+    paginatedTransactions = PaginatedTransactions(
+            payment_transactions=payment_transactions,
+            total_records=total,
+            total_pages=total_pages,
+            current_page=current_page + 1
+        )
+    return paginatedTransactions
 
 @route.get("/transaction/{transaction_id}", response_model=PaymentTransaction)
 async def get_transaction(transaction_id: int, session: SessionDep):
     payment_transaction = session.get(PaymentTransaction, transaction_id)
     if not payment_transaction:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Transaction not found")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Transaction not found.")
     return payment_transaction
 
